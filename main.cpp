@@ -3,6 +3,11 @@
 #include <opencv2/highgui.hpp>
 #include <opencv2/objdetect.hpp>
 #include "face_detect.cpp"
+#include "face_enrollment.hpp"
+#include "face_training.hpp"
+#include "face_recognition.hpp"
+#include "face_benchmark.hpp"
+#include "face_live.hpp"
 
 #include <iostream>
 
@@ -16,6 +21,10 @@ int main(int argc, char **argv)
                              "{image1 i1         |            | Path to the input image1. Omit for detecting through VideoCapture}"
                              "{image2 i2         |            | Path to the input image2. When image1 and image2 parameters given then the program try to find a face on both images and runs face recognition algorithm}"
                              "{video v           | 0          | Path to the input video}"
+                             "{enroll | | Path to the enrollment dataset}"
+                             "{test | | Path to the testing dataset}"
+                             "{live | false | Enable real-time face recognition}"
+                             "{motion | false | Enable motion detection}"
                              "{scale sc          | 1.0        | Scale factor used to resize input video frames}"
                              "{fd_model fd       | face_detection_yunet_2021dec.onnx| Path to the model. Download yunet.onnx in https://github.com/opencv/opencv_zoo/tree/master/models/face_detection_yunet}"
                              "{fr_model fr       | face_recognition_sface_2021dec.onnx | Path to the face recognition model. Download the model at https://github.com/opencv/opencv_zoo/tree/master/models/face_recognition_sface}"
@@ -49,6 +58,63 @@ int main(int argc, char **argv)
 
     TickMeter tm;
 
+    if (parser.has("enroll"))
+{
+    String dataset_path = parser.get<String>("enroll");
+
+    Ptr<FaceRecognizerSF> faceRecognizer =
+        FaceRecognizerSF::create(fr_modelPath, "");
+
+    vector<EnrolledFace> enrolled_faces = enroll_faces(
+        dataset_path,
+        detector,
+        faceRecognizer,
+        scale
+    );
+
+    if (enrolled_faces.empty())
+{
+    return 1;
+}
+
+TrainedModel trained_model = train_model(enrolled_faces);
+
+if (trained_model.classifier.empty())
+{
+    return 1;
+}
+
+if (parser.has("test"))
+{
+    String testing_path = parser.get<String>("test");
+
+    benchmark_faces(
+        testing_path,
+        detector,
+        faceRecognizer,
+        trained_model,
+        enrolled_faces,
+        scale,
+        cosine_similar_thresh
+    );
+}
+
+if (parser.get<bool>("live"))
+{
+    run_live_recognition(
+        detector,
+        faceRecognizer,
+        trained_model,
+        enrolled_faces,
+        cosine_similar_thresh,
+        parser.get<int>("video"),
+        parser.get<bool>("motion")
+    );
+}
+
+return 0;
+}
+
     // If input is an image
     if (parser.has("image1"))
     {
@@ -79,19 +145,21 @@ int main(int argc, char **argv)
         //! [inference]
 
         tm.stop();
-        // Draw results on the input image
-        visualize(image1, -1, faces1, tm.getFPS());
 
-        // Save results if save is true
-        if (save)
-        {
-            cout << "Saving result.jpg...\n";
-            imwrite("result.jpg", image1);
-        }
+// Create a copy for visualization
+Mat result1 = image1.clone();
+visualize(result1, -1, faces1, tm.getFPS());
 
-        // Visualize results
-        imshow("image1", image1);
-        pollKey(); // handle UI events to show content
+// Save results if save is true
+if (save)
+{
+    cout << "Saving result.jpg...\n";
+    imwrite("result.jpg", result1);
+}
+
+// Visualize results
+imshow("image1", result1);
+pollKey();
 
         if (parser.has("image2"))
         {
@@ -102,6 +170,11 @@ int main(int argc, char **argv)
                 std::cerr << "Cannot read image2: " << input2 << std::endl;
                 return 2;
             }
+
+            int image2Width = int(image2.cols * scale);
+int image2Height = int(image2.rows * scale);
+
+resize(image2, image2, Size(image2Width, image2Height));
 
             tm.reset();
             tm.start();
@@ -115,14 +188,18 @@ int main(int argc, char **argv)
                 return 1;
             }
             tm.stop();
-            visualize(image2, -1, faces2, tm.getFPS());
-            if (save)
-            {
-                cout << "Saving result2.jpg...\n";
-                imwrite("result2.jpg", image2);
-            }
-            imshow("image2", image2);
-            pollKey();
+
+// Create a copy for visualization
+Mat result2 = image2.clone();
+visualize(result2, -1, faces2, tm.getFPS());
+
+if (save)
+{
+    cout << "Saving result2.jpg...\n";
+    imwrite("result2.jpg", result2);
+}
+imshow("image2", result2);
+pollKey();
 
             //! [initialize_FaceRecognizerSF]
             // Initialize FaceRecognizerSF

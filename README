@@ -15,29 +15,328 @@ Build a C++ OpenCV DNN based face recognition application (potential application
 - Port your solution tp Nvidia’s Jetson Orin 
 - Enhance your solution to integrate motion detection to optimize camera usage. 
 
-## How to run:
-Pull the project, and install the dependencies:
-    sudo apt install libopencv-dev
-    
-Run:
-    make
+## How to run
 
-    Compile with:
-    g++ face_detect.cpp main.cpp -o face_recognition $(pkg-config --cflags --libs opencv4)
+### Install dependencies
+
+In Ubuntu Linux:
+
+```bash
+sudo apt update
+sudo apt install build-essential pkg-config libopencv-dev
+```
+
+The application requires C++17 and an OpenCV version supporting YuNet, SFace, and SVM.
+
+### Compile the application
+
+From the project directory:
+
+```bash
+make
+```
+
+To perform a clean rebuild:
+
+```bash
+make clean
+make
+```
+
+### Run the original face detection application
+
+```bash
+./face_recognition
+```
+
+### Compare two photographs
+
+```bash
+./face_recognition --image1=path/to/image1.jpg --image2=path/to/image2.jpg --scale=0.25 --score_threshold=0.7
+```
+
+### Enroll subjects and train the classifier
+
+```bash
+./face_recognition --enroll=dataset/enrollment --scale=0.25 --score_threshold=0.7
+```
+
+### Run accuracy and inference latency benchmarks
+
+```bash
+./face_recognition --enroll=dataset/enrollment --test=dataset/testing --scale=0.25 --score_threshold=0.7
+```
+
+### Run real-time multi-face recognition
+
+```bash
+./face_recognition --enroll=dataset/enrollment --live=true --motion=false --video=0 --scale=0.25 --score_threshold=0.7
+```
+
+### Run real-time recognition with motion detection
+
+```bash
+./face_recognition --enroll=dataset/enrollment --live=true --motion=true --video=0 --scale=0.25 --score_threshold=0.7
+```
+
+Press Q or ESC in the live recognition window to exit and display the performance summary.
+
+The application trains the classifier each time enrollment is performed. The scale parameter applies to enrollment and image benchmarking, while live recognition uses a requested camera resolution of 640 × 480.
+
+The score threshold controls face detection confidence. The cosine similarity threshold for identity recognition is 0.363.
 
 ## Dataset
-Collect 10-20 photos per subject.
-Include different lighting, facial angles, and expressions.
-Separate photos into training and testing sets to avoid the system testing on images it has already learned.
 
-Use OpenCV code to read each photo, detect the face in the photo, align it, and extract its embedding.
-Save embeddings and the subject's identifier to create the initial recognition database.
+Photographs were collected for three subjects with different lighting conditions, facial angles, and expressions.
 
-Implement recognition when a new image is provided by extracting its embedding and comparing it with the stored embeddings.
-Assign the closest known identity if its simlilarity passes the threshold, or return as "unknown".
+The photographs were separated into enrollment and testing datasets to avoid evaluating the classifier using images that were already used for training.
 
-Benchmark by measuring how long it takes to enroll subjects and recognize a new face.
-Track correct/incorrect matches and unknown faces.
+### Dataset Structure
+
+```text
+dataset/
+├── enrollment/
+│   ├── subject_1/
+│   ├── subject_2/
+│   └── subject_3/
+└── testing/
+    ├── subject_1/
+    ├── subject_2/
+    ├── subject_3/
+    └── ai_lookalikes/
+```
+
+| Subject | Enrollment Images | Testing Images |
+|---|---:|---:|
+| Subject 1 | 21 | 28 |
+| Subject 2 | 17 | 25 |
+| Subject 3 | 29 | 27 |
+| AI-generated lookalikes | 0 | 6 |
+| Total | 67 | 86 |
+
+### Face Enrollment
+
+OpenCV's YuNet model detects faces in each photograph. Images must contain exactly one detectable face to be successfully enrolled.
+
+The pretrained SFace model aligns and crops each detected face and extracts a 128-dimensional facial embedding.
+
+Each embedding is stored in memory alongside its subject identifier.
+
+### Model Training
+
+A linear Support Vector Machine (SVM) classifier is trained using the normalized facial embeddings and their corresponding subject labels.
+
+This provides subject-specific classification without modifying the weights of the pretrained YuNet or SFace models.
+
+The classifier is trained each time the application performs enrollment.
+
+### Face Recognition
+
+When a new face is detected, the application extracts and normalizes its facial embedding.
+
+The trained SVM predicts the subject's identity. The application then compares the new embedding against the enrolled embeddings of the predicted subject using cosine similarity.
+
+If the highest similarity meets the threshold of 0.363, the predicted identity is accepted. Otherwise, the face is classified as "Unknown".
+
+### AI-Generated Lookalikes
+
+Six AI-generated photographs were created using physical descriptions of the three enrolled subjects, with two generated photographs per subject.
+
+These photographs were included exclusively in the testing dataset to evaluate the application's ability to reject unfamiliar faces with similar described appearances.
+
+### Dataset Privacy
+
+The dataset directory is excluded from Git version control using `.gitignore` to prevent private subject photographs from being uploaded to GitHub.
+
+Facial embeddings and the trained classifier are stored in memory during execution and are not permanently saved by the application.
+
+## Application Architecture
+
+The application builds on OpenCV's original DNN face detection and recognition example. Additional functionality is separated into modules to improve maintainability and separation of responsibilities.
+
+### Project Files
+
+| File | Responsibility |
+|---|---|
+| `main.cpp` | Application entry point, command-line arguments, and coordination of application modules. |
+| `face_detect.cpp` | Original OpenCV face detection visualization functionality. |
+| `face_enrollment.hpp/cpp` | Loads enrollment photographs, detects faces, and extracts facial embeddings. |
+| `face_training.hpp/cpp` | Trains a linear SVM classifier using enrolled facial embeddings. |
+| `face_recognition.hpp/cpp` | Predicts subject identities and rejects unknown faces using cosine similarity. |
+| `face_benchmark.hpp/cpp` | Evaluates recognition accuracy and inference latency using a separate testing dataset. |
+| `face_live.hpp/cpp` | Performs real-time multi-face recognition and motion detection. |
+| `makefile` | Compiles and links the application with OpenCV. |
+| `models/` | Contains the pretrained YuNet and SFace ONNX models. |
+
+### Recognition Pipeline
+
+1. Load an input photograph or capture a webcam frame.
+2. Detect faces using the YuNet face detection model.
+3. Align and crop each detected face.
+4. Extract a facial embedding using the SFace recognition model.
+5. Normalize the facial embedding.
+6. Predict the subject's identity using the trained SVM classifier.
+7. Calculate cosine similarity against the predicted subject's enrolled embeddings.
+8. Accept the predicted identity or classify the face as unknown.
+
+### Real-Time Multi-Face Recognition
+
+The application processes each detected face independently within a webcam frame.
+
+Recognized subjects are displayed with green bounding boxes, while unknown subjects are displayed with red bounding boxes. Each bounding box includes the predicted subject label and cosine similarity score.
+
+### Motion Detection
+
+Motion detection is implemented using frame differencing to reduce unnecessary DNN processing.
+
+The application converts consecutive webcam frames to grayscale, applies Gaussian blur, calculates their absolute difference, and determines the proportion of pixels that have changed significantly.
+
+The motion detection configuration includes:
+
+- Gaussian blur kernel size: 5 × 5
+- Pixel difference threshold: 25
+- Motion ratio threshold: 1%
+- Periodic refresh interval: 15 frames
+
+When motion detection is enabled, face detection and recognition are performed when motion is detected or when a periodic refresh is due.
+
+This reduces unnecessary DNN processing while allowing stationary subjects to be periodically evaluated. The webcam remains active throughout the session.
+
+Performance statistics are displayed when the live recognition session ends.
+
+## Benchmark Results
+
+Initial benchmarks were conducted using Ubuntu WSL on a Windows laptop with a Logitech C270 HD webcam.
+
+### 1. Enrollment and Training Performance
+
+The application was trained using photographs of three subjects.
+
+| Metric | Result |
+|---|---:|
+| Total enrollment images | 67 |
+| Successful enrollments | 62 |
+| Failed enrollments | 5 |
+| Enrollment success rate | 92.54% |
+| Total enrollment time | 9.79 seconds |
+| Average enrollment latency | 146.13 ms/image |
+| SVM training samples | 62 |
+| Features per sample | 128 |
+| Number of subjects | 3 |
+| SVM training time | 0.326 ms |
+
+Enrollment time includes image loading, resizing, face detection, alignment, and feature extraction.
+
+SVM training time includes training data preparation, normalization, and classifier training.
+
+### 2. Recognition Accuracy
+
+The classifier was evaluated using 80 photographs of enrolled subjects that were not included in the enrollment dataset.
+
+| Subject | Testing Images | Correct Predictions | Accuracy |
+|---|---:|---:|---:|
+| Subject 1 | 28 | 28 | 100% |
+| Subject 2 | 25 | 21 | 84% |
+| Subject 3 | 27 | 25 | 92.59% |
+| Total | 80 | 74 | 92.50% |
+
+Five images failed face extraction, and one known subject image was incorrectly classified as unknown.
+
+Among the 75 images with successful face extraction, 74 were correctly recognized, resulting in a conditional recognition accuracy of 98.67%.
+
+### 3. AI-Generated Lookalike Testing
+
+Six AI-generated photographs were used to evaluate the application's ability to reject unfamiliar faces with similar described appearances to enrolled subjects.
+
+| Metric | Result |
+|---|---:|
+| AI-generated testing images | 6 |
+| Successful face extractions | 6 |
+| Correctly rejected as unknown | 4 |
+| Incorrectly accepted as known | 2 |
+| Correct rejection rate | 66.67% |
+| False acceptance rate within this test set | 33.33% |
+
+The two incorrectly accepted photographs produced cosine similarity scores of approximately 0.385 and 0.367, both slightly above the recognition threshold of 0.363.
+
+These results demonstrate a limitation of the current similarity threshold when distinguishing enrolled subjects from similar-looking unfamiliar faces.
+
+The sample size is small and should not be interpreted as a general population false acceptance rate.
+
+### 4. Combined Recognition Benchmark
+
+The complete testing dataset included both enrolled subjects and AI-generated lookalikes.
+
+| Metric | Result |
+|---|---:|
+| Total testing images | 86 |
+| Correct predictions | 78 |
+| Incorrect predictions | 3 |
+| Face extraction failures | 5 |
+| Unknown rejections | 5 |
+| Cosine similarity threshold | 0.363 |
+| Overall recognition accuracy | 90.70% |
+| Total inference time | 2276.65 ms |
+| Average inference latency | 26.47 ms/image |
+
+Overall accuracy includes images that failed face extraction.
+
+Inference latency includes image resizing, face detection, alignment, feature extraction, SVM prediction, and cosine similarity comparison. Image loading time is excluded.
+
+Unknown rejections include both correctly rejected unfamiliar faces and incorrectly rejected enrolled subjects.
+
+### 5. Real-Time Multi-Face Recognition
+
+Real-time recognition was tested using the Logitech C270 webcam with a requested resolution of 640 × 480.
+
+Multiple faces were presented to the webcam using photographs displayed on a mobile device.
+
+| Test | Frames Captured | Total Face Detections | Average Processing Latency | Actual FPS |
+|---|---:|---:|---:|---:|
+| Test 1 | 1058 | 1074 | 17.01 ms | 26.23 |
+| Test 2 | 1162 | 1844 | 27.18 ms | 25.17 |
+| Test 3 | 1980 | 3602 | 27.78 ms | 25.34 |
+
+The application successfully processed multiple faces while maintaining approximately 25–26 frames per second.
+
+The total face detection count represents detections across all frames, rather than the number of unique individuals.
+
+Recognition of enrolled subjects was observed, but consistent simultaneous identification was not verified. Further testing with enrolled subjects physically present is planned.
+
+### 6. Motion Detection Performance
+
+Motion detection was benchmarked using a stationary background without faces to evaluate the reduction in unnecessary DNN processing.
+
+| Metric | Motion Disabled | Motion Enabled |
+|---|---:|---:|
+| Total frames captured | 480 | 600 |
+| DNN processed frames | 480 | 45 |
+| Skipped frames | 0 | 555 |
+| Percentage of frames skipped | 0% | 92.50% |
+| Session duration | 24.69 s | 20.46 s |
+| Average processing latency | 6.098 ms | 0.882 ms |
+| Average actual FPS | 19.44 | 29.32 |
+
+With motion detection enabled:
+
+- 92.50% of frames skipped DNN processing.
+- Average processing latency decreased by approximately 85.53%.
+- Average processing speed improved by approximately 6.91 times.
+- Actual FPS increased by approximately 50.82%.
+
+These preliminary measurements demonstrate that motion detection can significantly reduce unnecessary DNN processing in stationary environments.
+
+The webcam remains active during motion detection. Power consumption was not measured, and the performance improvement depends on the amount of movement in the environment.
+
+### 7. Cross-Platform Benchmarking
+
+| Platform | Deployment Status |
+|---|---|
+| Windows laptop with Ubuntu WSL | Successfully compiled and tested |
+| Raspberry Pi 3 | Deployment and benchmarking pending |
+| NVIDIA Jetson Orin | Deployment not yet verified |
+
+Raspberry Pi benchmark results will be added following deployment and testing.
 
 ## Webcam Setup (WSL Ubuntu)
 
@@ -146,4 +445,147 @@ wsl --shutdown
 
 Can safely unplug webcam afterwards.
 
-*Note to self: need to check for recognition next, then use test data (took 20+ photos of Umanga/Kian/Thien), then port solution.
+## Raspberry Pi Deployment
+
+Deployment to the Raspberry Pi 3 is planned for testing at school, where additional networking and display equipment is available.
+
+### Hardware Requirements
+
+- Raspberry Pi 3
+- MicroSD card with Raspberry Pi OS
+- Compatible power supply
+- USB webcam
+- Network connection
+- Monitor, keyboard, and mouse, or suitable remote access
+
+### 1. Install Dependencies
+
+On the Raspberry Pi, run:
+
+```bash
+sudo apt update
+sudo apt install git build-essential pkg-config libopencv-dev v4l-utils
+```
+
+Verify the installed OpenCV version:
+
+```bash
+pkg-config --modversion opencv4
+```
+
+The installed OpenCV version must support YuNet, SFace, and the required machine learning modules. Additional installation steps may be necessary depending on the Raspberry Pi OS version.
+
+### 2. Obtain the Project
+
+Clone the GitHub repository onto the Raspberry Pi and navigate to the project directory.
+
+Transfer the authorized enrollment and testing datasets separately, as private subject photographs are excluded from GitHub.
+
+### 3. Compile the Application
+
+```bash
+make clean
+make
+```
+
+The application must be compiled directly on the Raspberry Pi to produce an executable compatible with its ARM architecture.
+
+### 4. Verify the Webcam
+
+Connect the USB webcam directly to the Raspberry Pi.
+
+```bash
+lsusb
+ls -l /dev/video*
+v4l2-ctl --list-devices
+```
+
+Unlike WSL, the Raspberry Pi does not require usbipd-win to access a directly connected USB webcam.
+
+### 5. Run the Recognition Benchmark
+
+```bash
+./face_recognition --enroll=dataset/enrollment --test=dataset/testing --scale=0.25 --score_threshold=0.7
+```
+
+### 6. Test Real-Time Recognition
+
+Without motion detection:
+
+```bash
+./face_recognition --enroll=dataset/enrollment --live=true --motion=false --video=0 --scale=0.25 --score_threshold=0.7
+```
+
+With motion detection:
+
+```bash
+./face_recognition --enroll=dataset/enrollment --live=true --motion=true --video=0 --scale=0.25 --score_threshold=0.7
+```
+
+A graphical display environment is required for the live recognition window. The camera index may need to be adjusted depending on the connected video devices.
+
+### 7. Compare Performance
+
+Record the following measurements and compare them against the existing WSL benchmark results:
+
+- Enrollment latency
+- SVM training latency
+- Recognition accuracy
+- Average inference latency
+- Real-time frames per second
+- Average processing latency with and without motion detection
+- Percentage of frames skipping DNN processing
+
+### Deployment Status
+
+Raspberry Pi deployment and performance benchmarking are pending. These instructions will be updated after successful compilation and testing on the device.
+
+## Project Limitations and Future Improvements
+
+### Model Training
+
+The application trains a subject-specific linear SVM classifier using facial embeddings extracted by the pretrained SFace model. The original DNN model weights are not modified.
+
+Future improvements could include fine-tuning the recognition model using a larger dataset.
+
+### Dataset Size and Image Quality
+
+The current dataset consists of three enrolled subjects. Recognition performance may vary depending on lighting, facial angles, image resolution, facial expressions, and camera quality.
+
+Some photographs failed face extraction during enrollment and testing.
+
+Collecting additional photographs under more varied conditions could improve recognition reliability.
+
+### Unknown Face Recognition
+
+Two of the six AI-generated lookalike photographs were incorrectly accepted as enrolled subjects.
+
+The current cosine similarity threshold of 0.363 is taken from the original OpenCV reference implementation and has not been independently calibrated for the modified recognition pipeline.
+
+Future improvements could include threshold calibration using a separate validation dataset and testing with more unfamiliar subjects.
+
+### Real-Time Recognition
+
+Multi-face processing has been successfully tested using a webcam. Additional testing with enrolled subjects physically present is required to evaluate simultaneous recognition accuracy.
+
+The application does not currently implement liveness detection and may recognize faces displayed in photographs.
+
+### Motion Detection
+
+Motion detection reduces unnecessary DNN processing but does not disable the webcam.
+
+Performance improvements depend on environmental movement, lighting changes, and camera stability.
+
+### Model Persistence
+
+Facial embeddings and the trained SVM classifier are stored in memory. Enrollment and training are repeated each time the application starts in enrollment mode.
+
+Future improvements could include securely saving and loading trained classifiers and facial embeddings.
+
+### Hardware Deployment
+
+The application has been successfully compiled and tested in Ubuntu WSL.
+
+Raspberry Pi deployment and benchmarking are planned for testing at school.
+
+NVIDIA Jetson Orin deployment has not yet been verified.
